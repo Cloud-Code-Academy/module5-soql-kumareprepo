@@ -46,7 +46,7 @@ public with sharing class SOQL {
 	 */
 	//[public | private ] [static] data_type method_name (input parameters) {
 	public static List<Contact> getContactsByFirstName() {
-		return [SELECT Id, FirstName, LastName, Email FROM Contact WHERE FirstName = 'John'];
+		return [SELECT Id, Name, FirstName, LastName, Email FROM Contact WHERE FirstName = 'John'];
 	}
 	//  The body of the method
 	//}
@@ -58,6 +58,16 @@ public with sharing class SOQL {
 	 * @return A list of Contact Ids.
 	 * Update the corresponding test class and testGetContactIdsByLastName method to cover this method
 	 */
+	public static List<Id> getContactIdsByLastName() {
+		List<Contact> contacts = [SELECT Id, Name FROM Contact Where LastName IN ('Smith','Jones')]; // Example List<Contact>
+		List<Id> contactIds = new List<Id>();
+
+		for (Contact con : contacts) {
+   		 contactIds.add(con.Id);
+	}
+	return contactIds;
+
+	}
 	//[public | private ] [static] data_type method_name (input parameters) {
 	//  The body of the method
 	//}
@@ -73,8 +83,12 @@ public with sharing class SOQL {
 	 */
 	//[public | private ] [static] data_type method_name (input parameters) {
 
-	public static List<Opportunity> getClosedWonOpportunitiesByAccount(Id accountId) {
+	public static List<Opportunity> getClosedWonOpportunityCountByAccount(Id accountId) {
+		
+		List <Opportunity> opp = [SELECT Id, Name, StageName, CloseDate FROM Opportunity WHERE AccountId = :accountId AND StageName = 'Closed Won'];
+		System.Debug (opp);
 		return [SELECT Id, Name, StageName, CloseDate FROM Opportunity WHERE AccountId = :accountId AND StageName = 'Closed Won'];
+		
 	}
 	//  The body of the method
 	//}
@@ -90,6 +104,11 @@ public with sharing class SOQL {
 
 	//  The body of the method
 	//}
+
+	public static Integer getAccountCount() {
+        // Updated to query all accounts
+        return [SELECT COUNT() FROM Account];
+    }
 
 	/**
 	 * Question 6
@@ -121,9 +140,12 @@ public with sharing class SOQL {
 	 * @return A list of Contact records.
 	 * Update the corresponding test class and testGetContactsByEmailDomain method to cover this method
 	 */
-	//[public | private ] [static] data_type method_name (input parameters) {
-	//  The body of the method
-	//}
+	public Static List<Contact> getContactsByEmailDomain(String emaildomain) {
+    // Corrected: Use bind variable and enclose wildcard string in quotes
+    String searchPattern = '%' + emaildomain + '%';
+    return [SELECT Id, Name, Email FROM Contact WHERE Email LIKE :searchPattern];
+}
+
 
 	/**
 	 * Question 8
@@ -160,7 +182,8 @@ public with sharing class SOQL {
 	//[public | private ] [static] data_type method_name (input parameters) {
 	//  The body of the method
 	public static List<Lead> getLeadsBySourceOrTitle(String leadSource, String keyword) {
-		return [SELECT Id, LastName, Company, Phone, Email FROM Lead WHERE LeadSource = :leadSource OR Title LIKE :('%' + keyword + '%')];
+		String strKeyWord = '%' + keyword + '%';
+		return [SELECT Id, LastName, Company, Phone, Email FROM Lead WHERE LeadSource = :leadSource OR Title LIKE :strKeyWord];
 		// Replace null with the variable you used to store the result
 	}
 
@@ -297,10 +320,10 @@ public with sharing class SOQL {
 	 */
 	public static String getAccountNameForContact(String contactId) {
 		// Get the Account Id from the Contact
-		String accountId = [SELECT AccountId FROM Contact WHERE Id = :contactId].AccountId;
+		Contact con  = [SELECT Account.Name FROM Contact WHERE Id = :contactId Limit 1];
 
 
-		return accountId; // Replace null with the variable you used to store the result
+		return con.Account.Name; // Replace null with the variable you used to store the result
 	}
 
 	/**
@@ -326,12 +349,13 @@ public with sharing class SOQL {
 	 */
 	public static List<Contact> getAccountsWithContactsByState(Id accountId) {
 		// Query the Account
-		Account account = [SELECT Id, Name, BillingState FROM Account WHERE Id = :accountId];
+		Account account = [SELECT Id, Name, BillingState FROM Account WHERE Id = :accountId LIMIT 1];
 		// Store the Account's BillingState
 		String accountBillingState = account.BillingState;
-		// Query the Contacts
+		// Query the ContactsString 
+		String stateSearch = '%' + accountBillingState + '%';
 		return [SELECT Id, Name, MailingState FROM Contact 
-                WHERE AccountId = :accountId AND MailingState LIKE :('%' + accountBillingState + '%')];
+                WHERE MailingState LIKE :stateSearch];
 		// Replace null with the variable you used to store the result
 	}
 
@@ -345,19 +369,26 @@ public with sharing class SOQL {
 	 */
 	public static List<Account> findAccountsByLeadEmailDomains(Set<Id> leadIds) {
 		// Query the Leads
+		List<Lead> leads = [SELECT Email FROM Lead WHERE Id IN :leadIds AND Email != null];
 
 		// Create a set of email domains from the Leads
+		Set<String> emailDomains = new Set<String>();
 
 		// Loop through each Lead
+		for (Lead ld : leads) {
+        // Extract the domain (the part after '@')
+        String domain = ld.Email.substringAfter('@');
+        
+        if (String.isNotBlank(domain)) {
+            // Add domain with wildcards to match variants like www.domain.com
+            emailDomains.add('%' + domain + '%');
+        }
+    }
+		
+	
 
-		// Get the email from the Lead
-
-		// Check if the email is not null
-
-		// Add the email domain to the set
-
-		// Query the Accounts
-		return null; // Replace null with the variable you used to store the result
+    // Query Accounts where the Website matches any of the extracted domains
+    return [SELECT Id, Name, Website FROM Account WHERE Website LIKE :emailDomains];
 	}
 
 	/**
@@ -369,19 +400,70 @@ public with sharing class SOQL {
 	 * @param List of cloned Opportunity Ids
 	 */
 	public static void cloneLineItems(Id origOppId, List<Id> cloneOppIds) {
-		// Query the original Opportunity Line Items
+		
+
+        // Query the original Opportunity Line Items
+        List<OpportunityLineItem> originalItems = [
+            SELECT Quantity, UnitPrice, PricebookEntryId, Description, SortOrder 
+            FROM OpportunityLineItem 
+            WHERE OpportunityId = :origOppId
+        ];
+
+        if (originalItems.isEmpty()) {
+            return;
+        }
+
+        List<OpportunityLineItem> newLineItems = new List<OpportunityLineItem>();
+
+        // 2. Iterate through target Opportunities and create new line items
+        for (Id targetId : cloneOppIds) {
+            for (OpportunityLineItem oli : originalItems) {
+                // Generate random number between 1 and 3
+                Integer randomAdjustment = Math.floor(Math.random() * 3).intValue() + 1;
+                
+                OpportunityLineItem clonedItem = oli.clone(false, true, false, false);
+                clonedItem.OpportunityId = targetId;
+                clonedItem.Quantity = oli.Quantity + randomAdjustment;
+                // PricebookEntryId and UnitPrice are copied from clone(false, true...)
+                
+                newLineItems.add(clonedItem);
+            }
+        }
+
+        // 3. Insert new line items
+        if (!newLineItems.isEmpty()) {
+            insert newLineItems;
+        }
+		
+		
+		
+		
+		
+		
+		
+		/*
+		
+		
+		List<OpportunityLineItem> origLineItems = [SELECT Id, OpportunityId, Product2Id, Quantity FROM OpportunityLineItem WHERE OpportunityId = :
 
 		// Create a list to hold the new line items
+		List<OpportunityLineItem> newLineItems = new List<OpportunityLineItem>();
 
 		// Generate a random number between 1 and 3
+		Integer randomNumber = (Integer) Math.floor(Math.random() * 3) + 1;
 
 		// Loop through each cloned Opportunity Id
+
+	
+
+
+		
 
 		// Loop through each original line item
 
 		// Clone the original line item and add the random number to the quantity
 
-		// Insert the new line items
+		// Insert the new line items */
 	}
 
 	/**
@@ -399,35 +481,61 @@ public with sharing class SOQL {
 	 * Sets the 'Primary_Contact__c' field for all Closed Won Opportunities to the Contact on the associated Account with the alphabetically first first name.
 	 * Example: if there are two Contacts on the Account, "Billy" and "Abby," the 'Primary_Contact__c' will be set to "Abby."
 	 */
-	/*
+	
 	public static void setPrimaryContact() {
-		//Use the getOpportunityDetailsForClosedWon() method to get the Opportunities
-		List<Opportunity> Opportunities = getOpportunityDetailsForClosedWon();
+		// Use the getOpportunityDetailsForClosedWon() method to get the Opportunities
+		List<Opportunity> opportunities = getOpportunityDetailsForClosedWon();
+		if (opportunities.isEmpty()) {
+			return;
+		}
 
 		// Create a set of Account Ids from the Opportunities
 		Set<Id> accountIds = new Set<Id>();
-		for(Opportunity opportunity : opportunities){
-			accountIds.add(opportunity.AccountId);
+		for (Opportunity opp : opportunities) {
+			if (opp.AccountId != null) {
+				accountIds.add(opp.AccountId);
+			}
+		}
+		if (accountIds.isEmpty()) {
+			return;
+		}
 
-		// Query the Contacts
-		List<Contact> contacts = [SELECT Id, FirstName, LastName, AccountId FROM Contact WHERE AccountId IN :accountIds];
+		// Query the Contacts for those Accounts
+		List<Contact> contacts = [
+			SELECT Id, FirstName, LastName, AccountId
+			FROM Contact
+			WHERE AccountId IN :accountIds
+		];
 
-		// Loop through each Contact and add the Account Id and Contact to the map
-		for(Contact contact : contacts){
-			accountToContactMap.put(contact.AccountId, contact);
+		// Build a map of AccountId -> Contact with alphabetically first FirstName
+		Map<Id, Contact> accountToPrimaryContact = new Map<Id, Contact>();
+		for (Contact c : contacts) {
+			if (c.AccountId == null || c.FirstName == null) {
+				continue;
+			}
+			Contact existing = accountToPrimaryContact.get(c.AccountId);
+			if (existing == null || c.FirstName.toLowerCase() < existing.FirstName.toLowerCase()) {
+				accountToPrimaryContact.put(c.AccountId, c);
+			}
+		}
+		if (accountToPrimaryContact.isEmpty()) {
+			return;
+		}
 
-		// Loop through each Opportunity
-		for(Opportunity opp : opportunities){
-			// Get the Contact from the map
-			Contact contact = accountToContactMap.get(opp.AccountId);
+		// Prepare Opportunities to update
+		List<Opportunity> toUpdate = new List<Opportunity>();
+		for (Opportunity opp : opportunities) {
+			Contact primaryContact = accountToPrimaryContact.get(opp.AccountId);
+			if (primaryContact != null) {
+				// Set custom lookup field to the selected Contact Id
+				opp.Primary_Contact__c = primaryContact.Id;
+				toUpdate.add(opp);
+			}
+		}
 
-		// Update the Opportunity primary contact from accountToContactMap
-		opportunity.Primary_Contact__c = contact.Id;
-
-		// Update the Opportunities
-		update opportunities;
+		// Update the Opportunities in bulk
+		if (!toUpdate.isEmpty()) {
+			update toUpdate;
+		}
 	}
 }
-}
-	}
-*/ }
